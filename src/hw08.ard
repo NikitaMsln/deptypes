@@ -1,7 +1,13 @@
 \import Data.Bool
-\import Data.List \hiding (headDef)
+\import Data.List
+\import Data.Maybe
+\import Data.Or
+\import Meta
+\import Paths
 \import hw07
-\import lect08
+\import lect02 \hiding (++, List, nil)
+\import lect05 (funExt)
+\import lect08 \hiding (not-isInv)
 \import Order.LinearOrder
 \open LinearOrder
 
@@ -10,15 +16,143 @@
 --    * Все элементы filter p xs удовлетворяют предикату p
 --    * Любой подсписок xs с тем же свойством является подсписком filter p xs
 
+\func filter {A : \Type} (p : A -> Bool) (l : List A) : List A \elim l
+  | nil => nil
+  | h :: t => \case p h \with {
+    | true => h :: filter p t
+    | false => filter p t
+  }
+
+\data Sublist {A : \Type} (x y : List A) \elim x, y
+  | nil, _ => sublist-nil
+  | xh :: xt, yh :: yt => {
+    | sublist-= (xh = yh) (Sublist xt yt)
+    | sublist-:: (Sublist (xh :: xt) yt)
+  }
+\where {
+  \func tail-Sublisted {A : \Type} (a : A) {x y : List A} (s : Sublist x y) : Sublist x (a :: y) \elim x
+    | nil => sublist-nil
+    | xh :: xt => sublist-:: s
+}
+
+\func filter-is-Sublist {A : \Type} (p : A -> Bool) (l : List A) : Sublist (filter p l) l \elim l
+  | nil => sublist-nil
+  | h :: t => cases (p h arg addPath) \with {
+    | true, _ => sublist-= idp (filter-is-Sublist p t)
+    | false, v => Sublist.tail-Sublisted h (filter-is-Sublist p t)
+  }
+
+\func filter-all-true {A : \Type} (p : A -> Bool) (l : List A) : All (\lam a => So (p a)) (filter p l) \elim l
+  | nil => all-nil
+  | h :: t => cases (p h arg addPath) \with {
+    | true, e => all-cons (transport So (inv e) ()) (filter-all-true p t)
+    | false, _ => filter-all-true p t
+  }
+
+\func filter-is-max {A : \Type}
+                    (p : A -> Bool)
+                    (x y : List A)
+                    (s : Sublist x y)
+                    (a : All (\lam a => So (p a)) x)
+  : Sublist x (filter p y) \elim x, y, s
+  | nil, _, sublist-nil => sublist-nil
+  | xh :: xt, yh :: yt, sublist-= eq st =>
+    \case a \with {
+      | all-cons ah at =>
+        cases (p yh arg addPath) \with {
+          | true, _ => sublist-= eq (filter-is-max p xt yt st at)
+          | false, e =>
+            \case transport So e (transport (\lam z => So (p z)) eq ah) \with {}
+        }
+    }
+  | xh :: xt, yh :: yt, sublist-:: st =>
+    cases (p yh arg addPath) \with {
+      | true, _ =>
+        Sublist.tail-Sublisted yh
+            (filter-is-max p (xh :: xt) yt st a)
+      | false, _ =>
+        filter-is-max p (xh :: xt) yt st a
+    }
+
 -- 2. Докажите, что Perm l1 l2 тогда и только тогда, когда Insertion.sort l1 = Insertion.sort l2
+
+\func Perm->= {A : Dec} {l1 l2 : List A} (p : Perm l1 l2) : Insertion.sort l1 = Insertion.sort l2 \elim l1, l2, p
+  | nil, nil, perm-nil => idp
+  | x :: l1, y :: l2, perm-cons p p1 =>
+    pmap (\lam t => Insertion.sort.insert t (Insertion.sort l1)) p *>
+    pmap (Insertion.sort.insert y) (Perm->= p1)
+  | x :: (x' :: l1), y :: (y' :: l2), perm-swap p p1 p2 =>
+    pmap (\lam t => Insertion.sort.insert t (Insertion.sort.insert x' (Insertion.sort l1))) p *>
+    pmap (\lam t => Insertion.sort.insert y' (Insertion.sort.insert t (Insertion.sort l1))) p1 *>
+    pmap (\lam t => Insertion.sort.insert y' (Insertion.sort.insert y (Insertion.sort t))) p2 *>
+    Insertion.sort.insert-comm y' y (Insertion.sort-sorted l2)
+  | l1, l2, perm-trans p1 p2 => Perm->= p1 *> Perm->= p2
+
+\func =->Perm {A : Dec} {l1 l2 : List A} (e : Insertion.sort l1 = Insertion.sort l2) : Perm l1 l2 =>
+  perm-trans
+    (Insertion.sort-perm l1)
+    (perm-trans
+      (transport (Perm (Insertion.sort l1)) e Perm.refl)
+      (perm-inv (Insertion.sort-perm l2))
+    )
+  \where {
+    \func perm-inv {A : \Type} {x y : List A} (p : Perm x y) : Perm y x \elim x, y, p
+      | nil, nil, perm-nil => perm-nil
+      | x :: x1, y :: y1, perm-cons p p1 => perm-cons (inv p) (perm-inv p1)
+      | x :: (x' :: x1), y :: (y' :: y1), perm-swap p p1 p2 => perm-swap (inv p1) (inv p) (inv p2)
+      | x, y, perm-trans p1 p2 => perm-trans (perm-inv p2) (perm-inv p1)
+  }
 
 -- 3. Докажите, что спецификация "результат является перестановкой входа и отсортирован" является полной для функции sort
 
+\func insert-id {A : Dec} (a : A) {xs : List A} (s : Sorted (a :: xs))
+  : Insertion.sort.insert a xs = a :: xs \elim xs, s
+  | nil, _ => idp
+  | y :: ys, sorted-cons p pt => cases ((dec<_<= y a) arg addPath) \with {
+    | inl y<a, e => \case notLess p y<a \with {}
+    | inr _, _ => idp
+  }
+
+\func sort-id {A : Dec} {xs : List A} (s : Sorted xs)
+  : Insertion.sort xs = xs \elim xs, s
+  | nil, _ => idp
+  | x :: xs, sorted-cons p q =>
+    pmap (Insertion.sort.insert x) (sort-id q) *> insert-id x (sorted-cons p q)
+
 \func completeness {A : Dec} (sort : List A -> List A) (l : List A) (p : Perm l (sort l)) (s : Sorted (sort l))
-  : sort l = Insertion.sort l => {?}
+  : sort l = Insertion.sort l =>
+  inv (Perm->= p *> sort-id s)
 
 -- 4. Определите факториал через хвостовую рекурсию
 --    Докажите, что он равен обычному определению факториала
+
+\open Nat
+
+\func fact-r (n : Nat) : Nat => recursive n 1
+  \where {
+    \func recursive (n com : Nat) : Nat \elim n
+      | 0 => com
+      | suc n => recursive n (suc n * com)
+  }
+
+\import hw01 (fac)
+\import hw03 (ldistr)
+
+\func fact-rn=facn (n k : Nat) : fact-r.recursive n k = fac n * k \elim n, k
+  | 0, k => inv (one*n=n k)
+  | suc n, k => fact-rn=facn n (suc n * k) *> Nat*-assoc (fac n) (suc n) k
+  \where {
+    \func Nat*-assoc (x y z : Nat) : x * (y * z) = (x * y) * z \elim z
+      | 0 => idp
+      | suc z => ldistr x (y * z) y *> pmap (\lam t => t + x * y) (Nat*-assoc x y z)
+
+    \func one*n=n (n : Nat) : 1 * n = n
+      | 0 => idp
+      | suc n => pmap suc (one*n=n n)
+  }
+
+\func fact-r=fac : fact-r = fac => funExt (\lam t => fact-rn=facn t 1)
+
 
 -- 5. Определите функцию, которая проверяет правильность скобочной последовательности
 --    Докажите ее корректность
@@ -26,12 +160,53 @@
 \data Paren | Left | Right
 
 \func isBalanced (xs : List Paren) : Bool
-  => {?}
+  => isBalancedSplit xs 0
+  \where {
+    \func isBalancedSplit (xs : List Paren) (n : Nat) : Bool \elim xs, n
+      | nil, 0 => true
+      | nil, suc n => false
+      | Left :: xs, n => isBalancedSplit xs (suc n)
+      | Right :: xs, suc n => isBalancedSplit xs n
+      | Right :: xs, 0 => false
+  }
 
 \data Balanced (xs : List Paren) \with
   | nil => nil-balanced
   | :: Left xs => cons-balanced {ys : List Paren} (Balanced ys) (xs = ys ++ Right :: nil)
   | xs => append-balanced {ys zs : List Paren} (Balanced ys) (Balanced zs) (xs = ys ++ zs)
 
+\func Balanced->isBalanced (x : List Paren) (b : Balanced x) : isBalanced x = true \elim x, b
+  | nil, nil-balanced => idp
+  | Left :: xs, cons-balanced {ys} b idp =>
+    balanced-right ys 0 (Balanced->isBalanced ys b)
+  | x, append-balanced {ys} {zs} b1 b2 e =>
+    transport
+        (\lam t => isBalanced.isBalancedSplit t 0 = isBalanced.isBalancedSplit zs 0)
+        (inv e)
+        (balanced-append ys zs 0 (Balanced->isBalanced ys b1))
+     *>
+      Balanced->isBalanced zs b2
+  \where {
+    \func balanced-append (xs ys : List Paren) (n : Nat)
+                          (p : isBalanced.isBalancedSplit xs n = true)
+      : isBalanced.isBalancedSplit (xs ++ ys) n = isBalanced.isBalancedSplit ys 0
+    \elim xs, n, p
+      | nil, 0, e => idp
+      | nil, suc n, p => \case p \with {}
+      | Left :: xs, n, p => balanced-append xs ys (suc n) p
+      | Right :: xs, suc n, p => balanced-append xs ys n p
+      | Right :: xs, 0, p => \case p \with {}
+
+    \func balanced-right (xs : List Paren) (n : Nat)
+                         (p : isBalanced.isBalancedSplit xs n = true)
+      : isBalanced.isBalancedSplit (xs ++ (Right :: nil)) (suc n) = true
+    \elim xs, n, p
+      | nil, 0, e => idp
+      | nil, suc n, p => \case p \with {}
+      | Left :: xs, n, p => balanced-right xs (suc n) p
+      | Right :: xs, suc n, p => balanced-right xs n p
+      | Right :: xs, 0, p => \case p \with {}
+  }
+
 \func isBalanced-correct (xs : List Paren) : (isBalanced xs = true) <-> Balanced xs
-  => {?}
+  => ({?}, Balanced->isBalanced xs)
