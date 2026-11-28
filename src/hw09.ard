@@ -1,52 +1,255 @@
 \import Data.Maybe
-\import lect07 (Decide)
+\import Logic
+\import Meta
+\import Paths
+\import Paths.Meta
+\import lect04 \hiding (Unit, unit, at)
+\import lect05
+\import lect06 (ListFunctor, fmap, fmap-comp)
+\import lect07 (Decide, no, yes)
 \import lect09
 
 
 -- 1. Докажите, что оператор >>= ассоциативен для Monad Term
 
+\func >>=-ext {A B : \Set} {k k' : A -> Term B} (p : \Pi (a : A) -> k a = k' a) (t : Term A)
+  : t >>= k = t >>= k'
+  => pmap (t >>= __) (ext p)
+
+\func termMap-comp {A B C : \Set} (f : B -> C) (g : A -> B) (t : Term A)
+  : termMap f (termMap g t) = termMap (\lam a => f (g a)) t \elim t
+  | unit => idp
+  | var v => idp
+  | app t1 t2 => pmap2 app (termMap-comp f g t1) (termMap-comp f g t2)
+  | lam t => pmap lam (
+    termMap-comp (fmap f) (fmap g) t *>
+    pmap (\lam h => termMap h t) (ext (\case \elim __ \with {
+      | nothing => idp
+      | just a => idp
+    })))
+
+\func termMap->>=-equiv {A B C : \Set} (h : A -> B) (k : B -> Term C) (t : Term A)
+  : termMap h t >>= k = t >>= (\lam a => k (h a)) \elim t
+  | unit => idp
+  | var v => idp
+  | app t1 t2 => pmap2 app (termMap->>=-equiv h k t1) (termMap->>=-equiv h k t2)
+  | lam t => pmap lam (
+    termMap->>=-equiv (fmap h) (liftM k) t *>
+    >>=-ext (\lam m => \case \elim m \with {
+      | nothing => idp
+      | just a => idp
+    }) t)
+
+\func termMap->>=-inv {A B C : \Set} (h : B -> C) (k : A -> Term B) (t : Term A)
+  : termMap h (t >>= k) = t >>= (\lam a => termMap h (k a)) \elim t
+  | unit => idp
+  | var v => idp
+  | app t1 t2 => pmap2 app (termMap->>=-inv h k t1) (termMap->>=-inv h k t2)
+  | lam t => pmap lam (
+    termMap->>=-inv (fmap h) (liftM k) t *>
+    >>=-ext (\lam m => \case \elim m \with {
+      | nothing => idp
+      | just a => termMap-comp (fmap h) just (k a)
+        *> inv (termMap-comp just h (k a))
+    }) t)
+
+\func liftM-comp {A B C : \Set} (f : A -> Term B) (g : B -> Term C) (m : Maybe A)
+  : liftM f m >>= liftM g = liftM (\lam a => f a >>= g) m \elim m
+  | nothing => idp
+  | just a => termMap->>=-equiv just (liftM g) (f a) *> inv (termMap->>=-inv just g (f a))
+
 \func Term->>=-assoc {A B C : \Set} (t : Term A) (k : A -> Term B) (l : B -> Term C)
-  : (t >>= k) >>= l = {Term C} t >>= \lam a => k a >>= l => {?}
+  : (t >>= k) >>= l = {Term C} t >>= \lam a => k a >>= l \elim t
+  | unit => idp
+  | var v => idp
+  | app t1 t2 => pmap2 app (Term->>=-assoc t1 k l) (Term->>=-assoc t2 k l)
+  | lam t => pmap lam (
+    Term->>=-assoc t (liftM k) (liftM l) *> >>=-ext (liftM-comp k l) t)
 
 
 -- 2. Определите отношение многошаговой редукции на Term
 
-\func Red {V : \Set} (t s : Term V) : \Type => {?}
+\func RedPathPoint {V : \Set} (t s : Term V) (f : Term V -> Term V -> \Type) : \Type =>
+  \Sigma (q : Term V) (Red1 t q) (f q s)
+
+\func RedPath {V : \Set} (n : Nat) (t s : Term V) : \Type \lp \oo \elim n
+  | 0 => t = s
+  | suc n => RedPathPoint t s (RedPath n)
+
+\func Red {V : \Set} (t s : Term V) : \Type => \Sigma (n : Nat) (RedPath n t s)
 
 
 -- 3. Стратегия редукции -- это функция, которая каждому терму сопоставляет либо некоторый терм,
 --    к которому он редуцируется за 1 шаг, либо доказательство, что таких термов нет
 --    Определите любую стратегию редукции
 
-\func strategy {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) => {?}
+\func appBothNot {V : \Set} (t1 t2 : Term V) (n1 : Not (\Sigma (s : Term V) (Red1 t1 s))) (n2 : Not (\Sigma (s : Term V) (Red1 t2 s)))
+  (nl : \Pi (f : Term (Maybe V)) -> Not (t1 = lam f)) (v : \Sigma (s : Term V) (Red1 (app t1 t2) s)) : Empty \elim v
+  | (app s1 s2, red-left r1 _) => n1 (_, r1)
+  | (app s1 s2, red-right _ r2) => n2 (_, r2)
+  | (unit, beta f p1 p2) => nl f p1
+  | (var v, beta f p1 p2) => nl f p1
+  | (lam t, beta f p1 p2) => nl f p1
+  | (app s1 s2, beta f p1 p2) => nl f p1
 
+\func appStep {V : \Set} (t1 t2 : Term V) (nl : \Pi (f : Term (Maybe V)) -> Not (t1 = lam f))
+  : Decide (\Sigma (s : Term V) (Red1 (app t1 t2) s)) =>
+  \case strategy t1 \with {
+    | yes (s1, r) => yes (app s1 t2, red-left r idp)
+    | no n1 => \case strategy t2 \with {
+      | yes (s2, r) => yes (app t1 s2, red-right idp r)
+      | no n2 => no (appBothNot t1 t2 n1 n2 nl)
+    }
+  }
+
+\func strategyApp {V : \Set} (t1 t2 : Term V) : Decide (\Sigma (s : Term V) (Red1 (app t1 t2) s)) \elim t1
+  | unit => appStep unit t2 (\lam f p => \case \elim p \with {})
+  | var x => appStep (var x) t2 (\lam f p => \case \elim p \with {})
+  | app a b => appStep (app a b) t2 (\lam f p => \case \elim p \with {})
+  | lam f => yes (f >>= maybe t2 var, beta f idp idp)
+
+\func lamPropogateNot {V : \Set} {t : Term (Maybe V)}
+                      (n : Not (\Sigma (s : Term (Maybe V)) (Red1 t s)))
+                      (p : \Sigma (s : Term V) (Red1 (lam t) s))
+  : Empty \elim p
+  | (lam s, red-lam p) => n (s, p)
+  | (unit,r) => \case r \with {}
+  | (var v,r) => \case r \with {}
+  | (app t1 t2,r) => \case r \with {}
+
+\func strategy {V : \Set} (t : Term V) : Decide (\Sigma (s : Term V) (Red1 t s)) \elim t
+  | unit => no (\lam (q, r) => \case r \with {})
+  | var x => no (\lam (q, r) => \case r \with {})
+  | app t1 t2 => strategyApp t1 t2
+  | lam t => \case strategy t \with {
+    | yes (s, r) => yes (lam s, red-lam r)
+    | no n => no (lamPropogateNot n)
+  }
 
 -- 4. Докажите, что подтермы достижимого терма достижимы
 
 \func appAccLeft {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 t
-  => {?}
+  \elim a
+  | acc f => acc (\lam t' r => appAccLeft (f (app t' s) (red-left r idp)))
 
 \func appAccRight {V : \Set} {t s : Term V} (a : Acc Red1 (app t s)) : Acc Red1 s
-  => {?}
+  \elim a
+  | acc f => acc (\lam s' r => appAccRight (f (app t s') (red-right idp r)))
 
 \func subLamAcc {V : \Set} {t : Term (Maybe V)} (a : Acc Red1 (lam t)) : Acc Red1 t
-  => {?}
+  \elim a
+  | acc f => acc (\lam t' r => subLamAcc (f (lam t') (red-lam r)))
 
 
 -- 5. Докажите следующую обобщенную лемму о подстановке и выведите из нее обычную версию:
 --    если Г, x : A |- b : B и Г |- a : A, то Г |- b[a/x] : B
 
+\func liftM-return {A B : \Set} (f : A -> B) (a : Maybe A)
+  : var (fmap f a) = liftM (\lam x => return (f x)) a \elim a
+  | nothing => idp
+  | just a => idp
+
+\func renLem {U V : \Set} (ctx : U -> Type) (ctx' : V -> Type)
+             (g : U -> V)
+             (hg : \Pi (u : U) -> ctx' (g u) = ctx u)
+             (b : Term U) (T : Type) (h : hasType ctx b T)
+  : hasType ctx' (fmap g b) T \elim b, T, h
+  | unit, Unit, unit-type => unit-type
+  | var v, T, var-type p => var-type (hg v *> p)
+  | app b1 b2, T, app-type S h1 h2 =>
+    app-type S (renLem ctx ctx' g hg b1 (Arr S T) h1) (renLem ctx ctx' g hg b2 S h2)
+  | lam b, Arr B B1, lam-type h =>
+    lam-type (
+      coe
+      (\lam i => hasType (maybe B ctx') (b >>= (funExt (liftM-return g) @ i)) B1)
+      (renLem (maybe B ctx) (maybe B ctx') (fmap g) (liftEq g hg B) b B1 h)
+      right
+    )
+
+\func liftEq {U V : \Set} {ctx : U -> Type} {ctx' : V -> Type}
+             (g : U -> V)
+             (hg : \Pi (u : U) -> ctx' (g u) = ctx u)
+             (B : Type)
+             (u : Maybe U)
+  : maybe B ctx' (fmap g u) = maybe B ctx u \elim u
+  | nothing => idp
+  | just u => hg u
+
+\func weakLem {V : \Set} (ctx' : V -> Type) (B : Type) (t : Term V) (T : Type)
+              (h : hasType ctx' t T)
+  : hasType (maybe B ctx') (fmap just t) T =>
+  renLem ctx' (maybe B ctx') just (\lam _ => idp) t T h
+
+\func liftLem {U V : \Set} (ctx : U -> Type) (ctx' : V -> Type)
+              (a : U -> Term V)
+              (h' : \Pi (u : U) -> hasType ctx' (a u) (ctx u))
+              (B : Type)
+              (u : Maybe U)
+  : hasType (maybe B ctx') (liftM a u) (maybe B ctx u) \elim u
+  | nothing => var-type idp
+  | just u =>
+    coe
+    (\lam i =>
+        hasType
+            (maybe B ctx')
+            ((
+              inv (termMap->>=-inv just var (a u)) *>
+              pmap (termMap just) (return-right (a u))
+            ) @ i)
+            (ctx u)
+    )
+    (weakLem ctx' B (a u) (ctx u) (h' u))
+    right
+
 \func substLem {U V : \Set} (ctx : U -> Type) (b : Term U) (B : Type) (h : hasType ctx b B)
                (ctx' : V -> Type) (a : U -> Term V) (h' : \Pi (u : U) -> hasType ctx' (a u) (ctx u))
-  : hasType ctx' (b >>= a) B => {?}
+  : hasType ctx' (b >>= a) B \elim b, B, h
+  | unit, Unit, unit-type => unit-type
+  | var v, B, var-type p => coe (\lam i => hasType ctx' (inv (return-left v a) @ i) (p @ i)) (h' v) right
+  | app b1 b2, B, app-type T h1 h2 =>
+    app-type T (substLem ctx b1 (Arr T B) h1 ctx' a h') (substLem ctx b2 T h2 ctx' a h')
+  | lam b, Arr B B1, lam-type h =>
+    lam-type (substLem (maybe B ctx) b B1 h (maybe B ctx') (liftM a) (liftLem ctx ctx' a h' B))
 
-\func substLem1 => {?}
+\func substLem1 {U : \Set} => substLem {U} {U}
 
 
 -- 6. Докажите, что если Г |- a : A и Red a a', то Г |- a' : A
 
+\func hasType-transport {V : \Set} {ctx : V -> Type} {t s : Term V} {T : Type}
+                        (p : t = s) (h : hasType ctx t T)
+  : hasType ctx s T =>
+  coe (\lam i => hasType ctx (p @ i) T) h right
+
+\func red1Lem {V : \Set} (ctx : V -> Type)
+              {a a' : Term V} (r : Red1 a a') (A : Type)
+              (h : hasType ctx a A)
+  : hasType ctx a' A \elim a, a', r, A, h
+  | app a1 a2, a', beta f p q, A, app-type T h1 h2 =>
+    \case hasType-transport p h1 \as h1' \with {
+      | lam-type h0 => hasType-transport (inv q)
+          (substLem (maybe T ctx) f A h0 ctx (maybe _ var)
+              (\lam u => \case \elim u \with {
+                | nothing => h2
+                | just v => var-type idp
+              }))
+    }
+  | app a1 a2, app a'1 a'2, red-left r1 p, A, app-type T h1 h2 =>
+    app-type T (red1Lem ctx r1 (Arr T A) h1) (hasType-transport p h2)
+  | app a1 a2, app a'1 a'2, red-right p r2, A, app-type T h1 h2 =>
+    app-type T (hasType-transport p h1) (red1Lem ctx r2 T h2)
+  | lam a, lam a', red-lam r1, Arr T S, lam-type h0 =>
+    lam-type (red1Lem (maybe T ctx) r1 S h0)
+
+\func redPathLem {V : \Set} (ctx : V -> Type) (n : Nat) {a a' : Term V} (r : RedPath n a a')
+              (A : Type) (h : hasType ctx a A) : hasType ctx a' A \elim n
+  | 0 => hasType-transport r h
+  | suc n => \case \elim r \with {
+    | (q, r1, r2) => redPathLem ctx n r2 A (red1Lem ctx r1 A h)
+  }
+
 \func redLem {V : \Set} {ctx : V -> Type} {a a' : Term V} (r : Red a a') {A : Type} (h : hasType ctx a A)
-  : hasType ctx a' A => {?}
+  : hasType ctx a' A => redPathLem ctx r.1 r.2 A h
 
 
 -- Optional
