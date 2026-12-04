@@ -1,33 +1,118 @@
+\import Arith.Nat (suc/=0)
 \import Data.Bool
 \import Data.List
 \import Data.Or
 \import Function
 \import Logic
-\import lect07 (Decide)
-\import lect10
+\import Meta
+\import Paths
+\import Paths.Meta
+\import lect03
+\import lect05 (funExt)
+\import lect07 (Decide, no, yes)
+\import lect10 \hiding (*>-assoc)
 
 
 -- 1. Пусть f : A -> B и g : B -> C ─ некоторые функции
 --    Докажите, что если f и g инъективны, то g o f также инъективна
 --    Докажите, что если g o f инъективна, то f также инъективна
 
-\func o-inj {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj f) (q : isInj g) : isInj (g o f) => {?}
+\func o-inj {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj f) (q : isInj g) : isInj (g o f) =>
+  \lam {x : A} {y : A} e => p {x} {y} (q {f x} {f y} e)
 
-\func o-inj' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj (g o f)) : isInj f => {?}
+\func o-inj' {A B C : \Type} (f : A -> B) (g : B -> C) (p : isInj (g o f)) : isInj f =>
+  \lam {x : A} {y : A} e => p {x} {y} (pmap g e)
 
 
 -- 2. Определите предикат "делится на 3 или на 5" так, чтобы он возвращал утверждения
 --    Докажите, что MultipleOf3Or5 вкладывается в Nat
 
-\func isMultipleOf3Or5 (n : Nat) : \Type => {?}
+\open Nat
 
-\func isMultipleOf3Or5-isProp (n : Nat) : isProp (isMultipleOf3Or5 n) => {?}
+\func zero*n=0 {n : Nat} : 0 * n = 0 \elim n
+  | 0 => idp
+  | suc n => zero*n=0
+
+\func take-first-mult {a b : Nat} : suc a * b = a * b + b \elim b
+  | 0 => idp
+  | suc b => pmap suc (
+    pmap (\lam t => t + a) (take-first-mult {a} {b}) *>
+      +-assoc (a * b) b a *>
+      pmap (a * b + ) (+-comm b a) *>
+      inv (+-assoc (a * b) a b)
+  )
+
+\func *-comm {a b : Nat} : a * b = b * a \elim a, b
+  | 0, 0 => idp
+  | 0, suc b => zero*n=0
+  | suc a, 0 => inv zero*n=0
+  | suc a, suc b => pmap suc (
+    pmap (\lam t => t + a) take-first-mult *>
+    pmap (\lam t => t + b + a) (*-comm {a} {b}) *>
+    +-assoc (b * a) b a *>
+    pmap (b * a + ) (+-comm b a) *>
+    inv (+-assoc (b * a) a b) *>
+    pmap (\lam t => t + b) (inv take-first-mult)
+  )
+
+\func inj-+ {a b c : Nat} (e : a + c = b + c) : a = b \elim c
+  | 0 => e
+  | suc c => inj-+ (pmap (\lam t => \case t \with {| 0 => 0 | suc x => x}) e)
+
+\func inj-*suc {a b c : Nat} (e : a * suc c = b * suc c) : a = b \elim a, b
+  | 0, 0 => idp
+  | 0, suc b => \case suc/=0 (inv (*-comm *> e)) \with {}
+  | suc a, 0 => \case suc/=0 (e *> *-comm) \with {}
+  | suc a, suc b => pmap suc (inj-*suc (inj-+ {_} {_} {suc c}
+      (inv (take-first-mult {a} {suc c}) *> e *> take-first-mult {b} {suc c})
+  ))
+
+\func Nat-isSet' (x y : Nat) (e1 e2 : x = y) : e1 = e2
+  | x, y, e1, e2 => ext
+
+\func Nat-isSet : isSet Nat => Nat-isSet'
+
+\func isMultiple-k (k n : Nat) : \Type =>
+  \Sigma (x : Nat) (n = x * suc k)
+
+\func isMultipleProp (k n : Nat) : isProp (isMultiple-k k n) =>
+  \lam x y => cases (x, y) \with {
+    | (xv, xe), (yv, ye) => ext (inj-*suc {xv} {yv} {k} (inv xe *> ye))
+  }
+
+\func isMultipleOf3Or5 (n : Nat) : \Type =>
+  Or (isMultiple-k 2 n) (\Sigma (isMultiple-k 4 n) (Not (isMultiple-k 2 n)))
+
+\func isDisjuncOrProp {A B : \Type} (a : isProp A) (b : isProp B) (n : A -> B -> Empty) : isProp (Or A B) =>
+  \lam x y => cases (x, y) \with {
+    | inl a1, inl a2 => pmap inl (a a1 a2)
+    | inl a1, inr b1 => absurd (n a1 b1)
+    | inr b1, inl a1 => absurd (n a1 b1)
+    | inr b1, inr b2 => pmap inr (b b1 b2)
+  }
+
+\func NotIsProp {A : \Type} (a : isProp A) : isProp (Not A) =>
+  \lam x y => funExt (\lam t => absurd (x t))
+
+\func isMultipleOf3Or5-isProp (n : Nat) : isProp (isMultipleOf3Or5 n) =>
+  isDisjuncOrProp
+      (isMultipleProp 2 n)
+      (Sigma-isProp (isMultipleProp 4 n) (NotIsProp (isMultipleProp 2 n)))
+      (
+        \lam x y => y.2 x
+      )
 
 \func MultipleOf3Or5 => \Sigma (n : Nat) (isMultipleOf3Or5 n)
 
 \func Mul-inc (m : MultipleOf3Or5) => m.1
 
-\func Mul-inc-isInj : isInj Mul-inc => {?}
+\func Mul-inc-isInj' (x y : MultipleOf3Or5) (p : Mul-inc x = Mul-inc y) : x = y \elim x, y
+  | (n, a), (m, b) =>
+    path (\lam i => (p @ i, coe (\lam j => isMultipleOf3Or5 (p @ j)) a i)) *>
+    path (\lam i => (m, isMultipleOf3Or5-isProp m (transport isMultipleOf3Or5 p a) b @ i))
+
+\func Mul-inc-isInj : isInj Mul-inc =>
+  \lam {x} {y} p => Mul-inc-isInj' x y p
 
 
 -- 3. Мы будем говорить, что тип A тривиален, если существует такой элемент в A, что любой другой элемент в A равен ему
@@ -37,12 +122,19 @@
 
 \func \infix 1 <-> (A B : \Type) => \Sigma (A -> B) (B -> A)
 
-\func isTriv-lem (A : \Type) : isTriv A <-> (\Sigma (isProp A) A) => {?}
+\func isTriv-lem (A : \Type) : isTriv A <-> (\Sigma (isProp A) A) => (
+  \lam t => (\lam x y => inv (t.2 x) *> t.2 y , t.1),
+  \lam t => (t.2, \lam x => t.1 t.2 x)
+)
 
 
 -- 4. Докажите, что Or не является утверждением в общем случае
 
-\func Or-isProp (p : \Pi {A B : \Type} (pA : isProp A) (pB : isProp B) -> isProp (Or A B)) : Empty => {?}
+\func Or-isProp (p : \Pi {A B : \Type} (pA : isProp A) (pB : isProp B) -> isProp (Or A B)) : Empty =>
+  transport
+      (\lam t => \case t \with { | inl _ => \Sigma | inr _ => Empty})
+      (p {\Sigma} {\Sigma} Unit-isProp Unit-isProp (inl ()) (inr ()))
+      ()
 
 
 -- 5. Докажите, что LessOrEq является предикатом
@@ -51,7 +143,11 @@
   | 0, m => z<=n
   | suc n, suc m => s<=s (LessOrEq n m)
 
-\func LessOrEq-isProp {n m : Nat} : isProp (LessOrEq n m) => {?}
+\func LessOrEq-isProp' {n m : Nat} (l r : LessOrEq n m) : l = r \elim n, m, l, r
+  | 0, m, z<=n, z<=n => idp
+  | suc n, suc m, s<=s l, s<=s r => pmap s<=s (LessOrEq-isProp' l r)
+
+\func LessOrEq-isProp {n m : Nat} : isProp (LessOrEq n m) => LessOrEq-isProp' {n} {m}
 
 
 -- 6. Докажте, что ReflClosure LessOrEq не является предикатом, а ReflClosure (\lam x y => So (x < y)) является
@@ -61,18 +157,40 @@
   | 0, suc _ => true
   | suc n, suc m => n < m
 
+\func <-isNotEq {x y : Nat} (e : x = y) (l : So (x < y)) : Empty
+  | {0}, {0}, e, ()
+  | {suc x}, {suc y}, e, l => <-isNotEq {x} {y} (pmap (\lam t => \case t \with {| suc n => n | 0 => 0}) e) l
+
+\func So-<=false {b : Bool} (s : So b) (e : b = false) : Empty
+  | {false}, (), e
+
 \data ReflClosure (R : Nat -> Nat -> \Type) (x y : Nat)
   | refl (x = y)
   | inc (R x y)
 
-\func ReflClosure_<-isProp (n m : Nat) : isProp (ReflClosure (\lam x y => So (x < y)) n m) => {?}
+\func ReflClosure_<-isProp' (n m : Nat) (l r : ReflClosure (\lam x y => So (x < y)) n m) : l = r \elim n, m, l, r
+  | n, m, refl p, refl p1 => pmap refl (Nat-isSet n m p p1)
+  | n, m, refl p, inc r => absurd (<-isNotEq p r)
+  | n, m, inc r, refl p => absurd (<-isNotEq p r)
+  | n, m, inc r, inc r1 => cases (n < m arg addPath) \with {
+    | false, p => absurd (So-<=false r p)
+    | true, p => pmap inc ext
+  }
 
-\func ReflClosure_<=-isNotProp (p : \Pi (n m : Nat) -> isProp (ReflClosure LessOrEq n m)) : Empty => {?}
+\func ReflClosure_<-isProp (n m : Nat) : isProp (ReflClosure (\lam x y => So (x < y)) n m) =>
+  ReflClosure_<-isProp' n m
+
+\func ReflClosure_<=-isNotProp (p : \Pi (n m : Nat) -> isProp (ReflClosure LessOrEq n m)) : Empty =>
+  transport
+      (\lam t => \case t \with { | refl _ => \Sigma | inc _ => Empty})
+      (p 0 0 (refl idp) (inc z<=n))
+      ()
 
 
 -- 7. Докажите, что если тип A вкладывается в тип B и B является утверждением, то и A является утверждением
 
-\func sub-isProp {A B : \Type} (f : A -> B) (p : isInj f) (q : isProp B) : isProp A => {?}
+\func sub-isProp {A B : \Type} (f : A -> B) (p : isInj f) (q : isProp B) : isProp A =>
+  \lam x y => p (q (f x) (f y))
 
 
 -- 8. Докажите, что тип с разрешимым равенством является множеством
