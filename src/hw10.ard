@@ -1,6 +1,7 @@
 \import Arith.Nat (suc/=0)
 \import Data.Bool
 \import Data.List
+\import Data.Maybe
 \import Data.Or
 \import Function
 \import Logic
@@ -195,22 +196,109 @@
 
 -- 8. Докажите, что тип с разрешимым равенством является множеством
 
-\func Dec-isSet {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) : isSet A => {?}
+\func yesOrAnother {A : \Type} {a x : A} (d : Decide (a = x)) (p : a = x) : a = x \elim d
+  | yes q => q
+  | no _ => p
 
+\func yesOrAnother-const {A : \Type} {a x : A} (d : Decide (a = x)) (p p' : a = x)
+  : yesOrAnother d p = yesOrAnother d p' \elim d
+  | yes _ => idp
+  | no n => absurd (n p)
+
+\func replace {A : \Type} {a : A} (f : \Pi (x : A) -> a = x -> a = x) {x : A} (p : a = x) : f x p = f a idp *> p \elim p
+  | idp => idp
+
+\func idp-eq {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) {a : A} (p : a = a) : p = idp =>
+  cancelLeft (yesOrAnother (dec a a) idp) p idp
+      (inv (replace {A} {a} (\lam x q => yesOrAnother (dec a x) q) p) *> yesOrAnother-const (dec a a) p idp)
+
+\func Dec-isSet' {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) (a a' : A) (e e' : a = a') : e = e' \elim e
+  | idp => inv (idp-eq dec e')
+
+\func Dec-isSet {A : \Type} (dec : \Pi (x y : A) -> Decide (x = y)) : isSet A =>
+  Dec-isSet' dec
 
 -- 9. Если A и B являются множествами, то A `Or` B тоже является множеством
 
-\func or-isSet {A B : \Type} (p : isSet A) (q : isSet B) : isSet (A `Or` B) => {?}
+\func inner= {A B : \Type} (x y : Or A B) : \Type \elim x, y
+  | inl a, inl a' => a = a'
+  | inl _, inr _ => Empty
+  | inr _, inl _ => Empty
+  | inr b, inr b' => b = b'
+
+\func inner=-refl {A B : \Type} (x : Or A B) : inner= x x \elim x
+  | inl a => idp
+  | inr b => idp
+
+\func =->inner= {A B : \Type} {x y : Or A B} (p : x = y) : inner= x y
+  => transport (inner= x) p (inner=-refl x)
+
+\func inner=->= {A B : \Type} {x y : Or A B} (c : inner= x y) : x = y \elim x, y, c
+  | inl a, inl a', c => pmap inl c
+  | inl _, inr _, ()
+  | inr _, inl _, ()
+  | inr b, inr b', c => pmap inr c
+
+\func inner=->=-refl {A B : \Type} (x : Or A B) : inner=->= (inner=-refl x) = idp {Or A B} {x} \elim x
+  | inl a => idp
+  | inr b => idp
+
+\func inner-op {A B : \Type} {x y : Or A B} (p : x = y) : inner=->= (=->inner= p) = p \elim p
+  | idp => inner=->=-refl x
+
+\func or-isSet' {A B : \Type} (p : isSet A) (q : isSet B) (x y : A `Or` B): isProp (x = y) \elim x, y
+  | inl a, inl a1 =>
+    retract-isProp (p a a1) (=->inner= {A} {B} {inl a} {inl a1}) (pmap inl) (inner-op {A} {B} {inl a} {inl a1})
+  | inl a, inr b => \lam e1 e2 => \case e1 \with {}
+  | inr b, inl a => \lam e1 e2 => \case e1 \with {}
+  | inr b, inr b1 =>
+    retract-isProp (q b b1) (=->inner= {A} {B} {inr b} {inr b1}) (pmap inr) (inner-op {A} {B} {inr b} {inr b1})
+
+\func or-isSet {A B : \Type} (p : isSet A) (q : isSet B) : isSet (A `Or` B) => or-isSet' p q
 
 
 -- 10. Если B x является множеством, то \Pi (x : A) -> B x тоже является множеством
 
-\func pi-isSet {A : \Type} (B : A -> \Type) (p : \Pi (x : A) -> isSet (B x)) : isSet (\Pi (x : A) -> B x) => {?}
+\func =-apply {A : \Type} {B : A -> \Type} {f g : \Pi (x : A) -> B x} (e : f = g) (x : A) : f x = g x =>
+  pmap (\lam t => t x) e
+
+\func pi-isSet' {A : \Type} (B : A -> \Type) (p : \Pi (x : A) -> isSet (B x))
+                (f g : \Pi (x : A) -> B x)
+  : isProp (f = g) =>
+    retract-isProp {f = g} {\Pi (x : A) -> f x = g x}
+        (forall-isProp (\lam x => f x = g x) (\lam x => p x (f x) (g x)))
+        =-apply funExt (\lam _ => idp)
+
+\func pi-isSet {A : \Type} (B : A -> \Type) (p : \Pi (x : A) -> isSet (B x)) : isSet (\Pi (x : A) -> B x) =>
+  pi-isSet' B p
 
 
 -- 11. Докажите, что если A является множеством, то List A также им является
 
-\func List-isSet {A : \Type} (pA : isSet A) : isSet (List A) => {?}
+\func common-cl {A : \Type} (a b : List A) : \Type \elim a, b
+  | nil, nil => Unit
+  | a :: at, b :: bt => \Sigma (a = b) (common-cl at bt)
+  | _, _ => Empty
+
+\func common-cl-prop {A : \Type} (pA : isSet A) (a b : List A) (e f : common-cl a b) : e = f \elim a, b, e, f
+  | nil, nil, unit, unit => idp
+  | ah :: at, bh :: bt, (eh, et), (fh, ft) =>
+    pmap2 (\lam x y => (x, y)) (pA ah bh eh fh) (common-cl-prop pA at bt et ft)
+
+\func common-cl-refl {A : \Type} (l : List A) : common-cl l l \elim l
+  | nil => unit
+  | a :: l => (idp, common-cl-refl l)
+
+\func common-cl->= {A : \Type} {a b : List A} (c : common-cl a b) : a = b \elim a, b, c
+  | nil, nil, unit => idp
+  | ah :: at, bh :: bt, (ch, ct) => pmap2 (::) ch (common-cl->= ct)
+
+\func List-isSet {A : \Type} (pA : isSet A) : isSet (List A) =>
+  setLem
+      common-cl
+      (common-cl-prop pA)
+      common-cl-refl
+      common-cl->=
 
 
 -- Optional:
