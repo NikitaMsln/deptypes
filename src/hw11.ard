@@ -1,17 +1,39 @@
 \import Data.Bool
+\import Data.Or ()
+\import Equiv (Equiv, QEquiv, idEquiv)
+\import Equiv.Univalence (univalence)
 \import Function
-\import Logic (<->)
-\import lect11
+\import Logic
+\import Logic.Unique (isProp)
+\import Meta
+\import Paths
+\import Paths.Meta
+\import lect05 (funExt)
+\import lect10 (setLem)
+\import lect11 \hiding (isProp, propExt, transport)
 
 
 -- 1. Докажите, что если A : \Prop, то Trunc A эквивалентен A
 
-\func trunc-prop {A : \Prop} : Trunc A <-> A => {?}
+\func trunc-prop {A : \Prop} : Trunc A <-> A => (
+  \lam x => \case x \with { | trunc x => x },
+  \lam x => trunc x
+)
 
 
 -- 2. Докажите следующий закон де Моргана
 
-\func deMorgan (A B C : \Prop) : (\Sigma A (B `Or` C)) <-> ((\Sigma A B) `Or` (\Sigma A C)) => {?}
+\func deMorgan (A B C : \Prop) : (\Sigma A (B `Or` C)) <-> ((\Sigma A B) `Or` (\Sigma A C)) =>
+  (
+    left,
+    right
+  )
+  \where {
+    \func left {A B C : \Prop} (x : \Sigma A (B `Or` C)) : (\Sigma A B) `Or` (\Sigma A C) =>
+      Or-rec (\lam b => inl (x.1, b)) (\lam c => inr (x.1, c)) x.2
+    \func right {A B C : \Prop} (x : (\Sigma A B) `Or` (\Sigma A C)) : \Sigma A (B `Or` C) =>
+      Or-rec (\lam ab => (ab.1, inl ab.2)) (\lam ac => (ac.1, inr ac.2)) x
+  }
 
 
 -- 3. Определите элиминатор для Or через Or-rec, не используя паттерн матчинг на Or
@@ -20,16 +42,59 @@
               (f : \Pi (x : A) -> C (inl x))
               (g : \Pi (y : B) -> C (inr y))
               (p : A `Or` B)
-  : C p => {?}
+  : C p =>
+  Or-rec
+    (\lam a => transport C (prop-isProp (inl a) p) (f a))
+    (\lam b => transport C (prop-isProp (inr b) p) (g b))
+    p
 
 
 -- 4. Докажите, что тип утверждений является множеством
 
-\func prop-isSet : isSet \Prop => {?}
+\func prop-isSet : isSet \Prop =>
+  setLem (\lam (P Q : \Prop) => P <-> Q)
+    (\lam _ _ => prop-isProp)
+    (\lam _ => (id, id))
+    (\lam h => propExt h.1 h.2)
 
 
 -- 5. Докажите, что функции Prop1-to-Prop2 и Prop2-to-Prop1 взаимно обратны и, как следствие, что Prop1 = Prop2
 
+\sfunc unwrap-Prop2-to-Prop1' {A : \Type} {p : isProp A} (x : Prop2-to-Prop1' A p) : A \elim x
+  | inc x => x
+
+\func prop2-type-eq {A : \Type} {p : isProp A} : Prop2-to-Prop1' A p = A =>
+  path (
+    iso
+        unwrap-Prop2-to-Prop1'
+        (\lam x => inc x)
+        (\lam x => Prop2-to-Prop1'.dataIsProp (inc (unwrap-Prop2-to-Prop1' x)) x)
+        (\lam x => p (unwrap-Prop2-to-Prop1' (inc x)) x)
+  )
+
+\func Prop121 {A : Prop1} : Prop2-to-Prop1 (Prop1-to-Prop2 A) = A =>
+  unfold Prop1-to-Prop2 (unfold Prop2-to-Prop1 prop2-type-eq)
+
+\func inv-left {A : \Type} {x y : A} (r : x = y) : inv r *> r = idp \elim r
+  | idp => idp
+
+\func prop-path-unique {A : \Type} (p : isProp A) {x y : A} (r : x = y) : r = inv (p x x) *> p x y \elim r
+  | idp => inv (inv-left (p x x))
+
+\func prop-path-eq {A : \Type} (p : isProp A) {x y : A} (r s : x = y) : r = s =>
+  prop-path-unique p r *> inv (prop-path-unique p s)
+
+\func isProp-isProp {A : \Type} (p q : isProp A) : p = q =>
+  funExt (\lam x => funExt (\lam y => prop-path-eq p (p x y) (q x y)))
+
+\func prop2-isProp-eq {A : \Type} {p : isProp A} : transport isProp (prop2-type-eq {A} {p}) prop-isProp = p =>
+  isProp-isProp (transport isProp (prop2-type-eq {A} {p}) prop-isProp) p
+
+\func Prop212 {P : Prop2} : Prop1-to-Prop2 (Prop2-to-Prop1 P) = P =>
+  unfold Prop1-to-Prop2 (unfold Prop2-to-Prop1 (ext (prop2-type-eq, prop2-isProp-eq)))
+
+\func Prop1=Prop2 : Prop1 = Prop2 =>
+  path (iso Prop1-to-Prop2 Prop2-to-Prop1 (\lam _ => Prop121) (\lam _ => Prop212))
 
 -- Можно сделать только одно из упражнений 6a, 6b на выбор
 
@@ -39,7 +104,14 @@
 
 \func isCogenerator (C : \Type) => \Pi {A B : \Set} (f g : A -> B) (p : \Pi (h : B -> C) -> h o f = h o g) -> f = g
 
-\func PropIsCogenerator : isCogenerator \Prop => {?}
+\func PropIsCogenerator : isCogenerator \Prop =>
+  \lam f _ p => ext (
+    \lam x =>
+      transport
+          (\lam P => P)
+          (pmap (\lam k => k x) (p (\lam b => f x = b)))
+          idp
+  )
 
 -- 6b. Тип X называется инъективным, если для любой функции f : A -> X и любой инъекции i : A -> B
 --     существует функция l : B -> X такая, что l o i = f
@@ -60,3 +132,125 @@
 \func BoolAut : (Bool = Bool) = Bool => {?}
 
 -- 7b. Докажите, что (n+m)-элементное множество равно размеченному объединению n- и m-элементных множеств
+
+\module Sized \where {
+  \open Nat
+  \open Fin
+  \open Data.Or
+
+  \func isSized (n : Nat) (A : \Set) : \Type => Equiv {A} {Fin n}
+
+  \func sizedOr {n m : Nat} {A B : \Set}
+                (a : isSized n A) (b : isSized m B)
+    : isSized (n + m) (A `Or` B) \cowith
+    | f => f-inst a b
+    | ret => ret-inst a b
+    | ret_f => ret_f-inst a b
+    | sec => ret-inst a b
+    | f_sec => f_sec-inst a b
+    \where {
+      \func extendFin {n m : Nat} (x : Fin n) : Fin (n + m) \elim n, x
+        | suc n, 0 => 0
+        | suc n, suc x => suc (extendFin x)
+
+      \func extendFin+ {m n : Nat} (x : Fin n) : Fin (m + n) \elim m, n, x
+        | 0, suc n, 0 => 0
+        | 0, suc n, suc x => suc (extendFin+ {0} {n} x)
+        | suc m, n, x => suc (extendFin+ {m} {n} x)
+
+      \func splitFin {n m : Nat} (x : Fin (n + m))
+        : Fin n `Or` Fin m
+      \elim n, x
+        | 0, x => inr x
+        | suc n, 0 => inl 0
+        | suc n, suc x =>
+          \case splitFin {n} {m} x \with {
+            | inl y => inl (suc y)
+            | inr y => inr y
+          }
+
+      \func splitFin-left {n m : Nat} (x : Fin n)
+        : splitFin {n} {m} (extendFin {n} {m} x) = inl x \elim n, x
+        | suc n, 0 => idp
+        | suc n, suc x =>
+          pmap
+            (\lam t => \case t \with { | inl p => inl (suc p) | inr p => inr p })
+            (splitFin-left {n} {m} x)
+
+      \func extendFin+-zero {m : Nat} (x : Fin m)
+        : extendFin+ {0} {m} x = x \elim m, x
+        | suc m, 0 => idp
+        | suc m, suc x =>
+          path (\lam i => suc (extendFin+-zero {m} x @ i))
+
+      \func splitFin-right {n m : Nat} (x : Fin m)
+        : splitFin {n} {m} (extendFin+ {n} {m} x) = inr x \elim n
+        | 0 => path (\lam i => inr (extendFin+-zero {m} x @ i))
+        | suc n =>
+          path (
+            \lam i => \case splitFin-right {n} {m} x @ i \with {
+              | inl y => inl (suc y)
+              | inr y => inr y
+            }
+          )
+
+      \func mergeFin {n m : Nat} (x : Fin n `Or` Fin m)
+        : Fin (n + m) \elim x
+        | inl x => extendFin {n} {m} x
+        | inr x => extendFin+ {n} {m} x
+
+      \func mergeFin-splitFin {n m : Nat} (x : Fin (n + m))
+        : mergeFin {n} {m} (splitFin {n} {m} x) = x \elim n, m, x
+        | 0, suc m, x => extendFin+-zero x
+        | suc n, m, 0 => idp
+        | suc n, m, suc x =>
+          \case splitFin {n} {m} x \as z,
+                mergeFin-splitFin {n} {m} x
+                : mergeFin {n} {m} z = x
+          \return mergeFin {suc n} {m}
+              (\case z \with {
+                | inl y => inl (suc y)
+                | inr y => inr y
+              }) = suc x
+          \with {
+            | inl y, p => path (\lam i => suc (p @ i))
+            | inr y, p => path (\lam i => suc (p @ i))
+          }
+
+      \func f-inst {n m : Nat} {A B : \Set}
+                   (a : isSized n A) (b : isSized m B)
+                   (x : A `Or` B) : Fin (n + m)
+      \elim x
+        | inl x => extendFin (a.f x)
+        | inr x => extendFin+ (b.f x)
+
+      \func ret-inst {n m : Nat} {A B : \Set}
+                     (a : isSized n A) (b : isSized m B)
+                     (x : Fin (n + m)) : A `Or` B =>
+        Or.map (splitFin {n} {m} x) a.ret b.ret
+
+      \func ret_f-inst {n m : Nat} {A B : \Set}
+                       (a : isSized n A) (b : isSized m B)
+                       (x : A `Or` B) : ret-inst a b (f-inst a b x) = x \elim x
+        | inl v =>
+          pmap (\lam t => Or.map t a.ret b.ret) (splitFin-left (a.f v)) *>
+          pmap inl (a.ret_f v)
+        | inr v =>
+          pmap (\lam t => Or.map t a.ret b.ret) (splitFin-right (b.f v)) *>
+          pmap inr (b.ret_f v)
+
+      \func f_sec-inst {n m : Nat} {A B : \Set}
+                       (a : isSized n A) (b : isSized m B)
+                       (x : Fin (n + m)) : f-inst a b (ret-inst a b x) = x =>
+        \case splitFin {n} {m} x \as z, mergeFin-splitFin {n} {m} x : mergeFin {n} {m} z = x
+        \return f-inst a b (Or.map z a.ret b.ret) = x
+        \with {
+          | inl y, p =>
+            path (\lam i => extendFin {n} {m} (a.f_ret y @ i))
+              *> p
+          | inr y, p =>
+            path (\lam i => extendFin+ {n} {m} (b.f_ret y @ i))
+              *> p
+        }
+    }
+}
